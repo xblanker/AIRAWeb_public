@@ -167,6 +167,9 @@ func (s *WrongBookService) UpdateWrongQuestion(userID uint64, problemID uint64, 
 	if status != nil {
 		trimmed := strings.TrimSpace(*status)
 		if trimmed != "" {
+			if !isValidWrongStatus(trimmed) {
+				return nil, newServiceError("invalid_request", http.StatusBadRequest, "invalid wrong question status")
+			}
 			wrong.Status = trimmed
 		}
 	}
@@ -186,6 +189,15 @@ func (s *WrongBookService) RemoveWrongQuestion(userID uint64, problemID uint64) 
 		return newServiceError("not_found", http.StatusNotFound, "wrong question not found")
 	}
 	return nil
+}
+
+func isValidWrongStatus(status string) bool {
+	switch status {
+	case models.WrongStatusUnmastered, models.WrongStatusMastered, models.WrongStatusTrash:
+		return true
+	default:
+		return false
+	}
 }
 
 // ClearTrash 清空垃圾篓。

@@ -64,9 +64,12 @@ func newExplanationTestDB(t *testing.T) *gorm.DB {
 			score REAL,
 			explanation TEXT,
 			difficulty TEXT,
-			options_json TEXT,
-			tags_json TEXT
-		);`,
+				options_json TEXT,
+				tags_json TEXT,
+				status TEXT,
+				llm TEXT,
+				llm_answer TEXT
+			);`,
 		`CREATE TABLE problem_explanations (
 			id INTEGER PRIMARY KEY,
 			problem_id INTEGER,

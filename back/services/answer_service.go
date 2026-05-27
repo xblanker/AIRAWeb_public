@@ -2,9 +2,11 @@ package services
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"warehouse-web/models"
 )
@@ -33,7 +35,10 @@ type AnswerBatchRecordRequest struct {
 
 // RecordAnswer 写入做题记录，若答错则更新错题本。
 func (s *AnswerService) RecordAnswer(userID uint64, req AnswerRecordRequest) error {
-	return s.recordAnswer(userID, req)
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		scoped := &AnswerService{db: tx, paper: s.paper}
+		return scoped.recordAnswer(userID, req)
+	})
 }
 
 // RecordAnswersBatch 批量写入做题记录，用于模拟考交卷。
@@ -61,7 +66,11 @@ func (s *AnswerService) recordAnswer(userID uint64, req AnswerRecordRequest) err
 	if err != nil || paper == nil {
 		return newServiceError("not_found", http.StatusNotFound, "paper not found")
 	}
+	if problem.TestpaperID != req.PaperID {
+		return newServiceError("invalid_request", http.StatusBadRequest, "problem does not belong to paper")
+	}
 	courseID := paper.CourseID
+	isCorrect := isAnswerCorrect(problem, req.SelectedOption)
 
 	record := models.AnswerRecord{
 		UserID:         userID,
@@ -69,7 +78,7 @@ func (s *AnswerService) recordAnswer(userID uint64, req AnswerRecordRequest) err
 		PaperID:        req.PaperID,
 		ProblemID:      req.ProblemID,
 		SelectedOption: req.SelectedOption,
-		IsCorrect:      req.IsCorrect,
+		IsCorrect:      isCorrect,
 		Mode:           req.Mode,
 		AnsweredAt:     time.Now().UTC(),
 	}
@@ -77,7 +86,7 @@ func (s *AnswerService) recordAnswer(userID uint64, req AnswerRecordRequest) err
 		return newServiceError("internal_error", http.StatusInternalServerError, "failed to record answer")
 	}
 
-	if !req.IsCorrect {
+	if !isCorrect {
 		if err := s.upsertWrongQuestion(userID, courseID, req.PaperID, req.ProblemID); err != nil {
 			return err
 		}
@@ -87,33 +96,56 @@ func (s *AnswerService) recordAnswer(userID uint64, req AnswerRecordRequest) err
 }
 
 func (s *AnswerService) upsertWrongQuestion(userID uint64, courseID string, paperID, problemID uint64) error {
-	var wrong models.WrongQuestion
-	err := s.db.Where("user_id = ? AND problem_id = ?", userID, problemID).First(&wrong).Error
-	if err == nil {
-		wrong.WrongCount += 1
-		wrong.LastWrongAt = time.Now().UTC()
-		if err := s.db.Save(&wrong).Error; err != nil {
-			return newServiceError("internal_error", http.StatusInternalServerError, "failed to update wrong question")
-		}
-		return nil
-	}
-	if err != nil && err != gorm.ErrRecordNotFound {
-		return newServiceError("internal_error", http.StatusInternalServerError, "failed to update wrong question")
-	}
-
-	wrong = models.WrongQuestion{
+	now := time.Now().UTC()
+	wrong := models.WrongQuestion{
 		UserID:      userID,
 		ProblemID:   problemID,
 		CourseID:    courseID,
 		PaperID:     paperID,
 		Status:      models.WrongStatusUnmastered,
 		WrongCount:  1,
-		LastWrongAt: time.Now().UTC(),
+		LastWrongAt: now,
 	}
-	if err := s.db.Create(&wrong).Error; err != nil {
-		return newServiceError("internal_error", http.StatusInternalServerError, "failed to create wrong question")
+	if err := s.db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}, {Name: "problem_id"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{
+			"course_id":     courseID,
+			"paper_id":      paperID,
+			"wrong_count":   gorm.Expr("wrong_questions.wrong_count + ?", 1),
+			"last_wrong_at": now,
+			"updated_at":    now,
+		}),
+	}).Create(&wrong).Error; err != nil {
+		return newServiceError("internal_error", http.StatusInternalServerError, "failed to upsert wrong question")
 	}
 	return nil
+}
+
+func isAnswerCorrect(problem *models.Problem, selected string) bool {
+	questionType := problem.QuestionType
+	answer := normalizeAnswer(problem.Answer, questionType)
+	selected = normalizeAnswer(selected, questionType)
+	if isTextResponseType(questionType) {
+		return strings.EqualFold(strings.TrimSpace(selected), strings.TrimSpace(answer))
+	}
+	return selected == answer
+}
+
+func normalizeAnswer(answer string, questionType string) string {
+	trimmed := strings.TrimSpace(answer)
+	if questionType == "trueOrFalse" {
+		switch strings.ToLower(trimmed) {
+		case "true", "t":
+			return "T"
+		case "false", "f":
+			return "F"
+		}
+	}
+	return trimmed
+}
+
+func isTextResponseType(questionType string) bool {
+	return questionType == "fillBlanks" || questionType == "programming"
 }
 
 // ListAnswerRecords 返回做题记录（按时间倒序）。

@@ -5,8 +5,8 @@ import "time"
 // Favorite 对应数据库 favorites 表，表示用户收藏的一道题目。
 type Favorite struct {
 	ID        uint64    `gorm:"primaryKey;autoIncrement" json:"favorite_id"`
-	UserID    uint64    `gorm:"index"                    json:"user_id"`
-	ProblemID uint64    `gorm:"index"                    json:"problem_id"`
+	UserID    uint64    `gorm:"index;uniqueIndex:idx_user_problem_favorite" json:"user_id"`
+	ProblemID uint64    `gorm:"index;uniqueIndex:idx_user_problem_favorite" json:"problem_id"`
 	AddedAt   time.Time `json:"added_at"`
 }
 
@@ -36,9 +36,9 @@ type ProblemDetails struct {
 
 // FavoritePage 是收藏列表的分页响应。
 type FavoritePage struct {
-	Total  int                 `json:"total"`
-	Page   int                 `json:"page"`
-	Size   int                 `json:"size"`
-	Items  []FavoriteItem      `json:"items"`
+	Total  int                   `json:"total"`
+	Page   int                   `json:"page"`
+	Size   int                   `json:"size"`
+	Items  []FavoriteItem        `json:"items"`
 	Groups []FavoriteCourseGroup `json:"groups"`
 }
