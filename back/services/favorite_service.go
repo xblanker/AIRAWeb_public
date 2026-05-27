@@ -6,14 +6,15 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"warehouse-web/models"
 )
 
 // FavoriteService 提供收藏相关的持久化操作。
 type FavoriteService struct {
-	db      *gorm.DB
-	paper   *PaperService
+	db    *gorm.DB
+	paper *PaperService
 }
 
 func NewFavoriteService(db *gorm.DB, paper *PaperService) *FavoriteService {
@@ -96,17 +97,15 @@ func (s *FavoriteService) AddFavorite(userID models.PrimaryKey, problemID uint64
 		return newServiceError("not_found", http.StatusNotFound, "problem not found")
 	}
 
-	var existing models.Favorite
-	if err := s.db.Where("user_id = ? AND problem_id = ?", userID, problemID).First(&existing).Error; err == nil {
-		return nil
-	}
-
 	fav := models.Favorite{
 		UserID:    userID,
 		ProblemID: problemID,
 		AddedAt:   time.Now().UTC(),
 	}
-	if err := s.db.Create(&fav).Error; err != nil {
+	if err := s.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}, {Name: "problem_id"}},
+		DoNothing: true,
+	}).Create(&fav).Error; err != nil {
 		return newServiceError("internal_error", http.StatusInternalServerError, "failed to add favorite")
 	}
 	return nil
